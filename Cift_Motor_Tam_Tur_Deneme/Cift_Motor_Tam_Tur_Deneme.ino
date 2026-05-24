@@ -1,39 +1,47 @@
-#include <Arduino.h>
 #include "Motor.h"
 
-// --- PIN TANIMLARI - kendi donanımınıza göre düzenleyin ---
-// Sol motor
-#define L_IN1 16
-#define L_IN2 17
-#define L_PWM 18
-#define L_ENC_A 23
-#define L_ENC_B 4 // dummy / second channel (adjust to your wiring)
+volatile long leftCount = 0;
+volatile int leftDir = 0;
 
-// Sağ motor
-#define R_IN1 19
-#define R_IN2 21
-#define R_PWM 22
-#define R_ENC_A 32
-#define R_ENC_B 4 // dummy / second channel (adjust to your wiring)
+volatile long rightCount = 0;
+volatile int rightDir = 0;
 
 const int LEFT_ENC_PIN = 23;
 const int RIGHT_ENC_PIN = 32;
 const unsigned long DEBOUNCE_DELAY = 2000; 
 
-unsigned long lastCmdMs = 0;
-const unsigned long CMD_INTERVAL = 2000UL; // 2 saniyede bir
+Motor leftMotor(21, 22, &leftCount, &leftDir);
+Motor rightMotor(19, 18, &rightCount, &rightDir);
+
+// Ana programın takip ettiği mutlak hedef (görsel takip için)
+long target = 0; 
+
+void IRAM_ATTR leftISR() {
+    static unsigned long lastMicros = 0;
+    unsigned long now = micros();
+    if (now - lastMicros > DEBOUNCE_DELAY) {
+        leftCount += leftDir;
+        lastMicros = now;
+    }
+}
+
+void IRAM_ATTR rightISR() {
+    static unsigned long lastMicros = 0;
+    unsigned long now = micros();
+    if (now - lastMicros > DEBOUNCE_DELAY) {
+        rightCount += rightDir;
+        lastMicros = now;
+    }
+}
 
 void setup() {
     Serial.begin(115200);
-    delay(100);
-    Serial.println("Başlatılıyor...");
 
-    left.begin();
-    right.begin();
+    pinMode(LEFT_ENC_PIN, INPUT_PULLUP);
+    pinMode(RIGHT_ENC_PIN, INPUT_PULLUP);
 
-    // Minimum PWM değeri mekanik stall'ı önlemek için 140 ve üzeri olmalı
-    left.setMinPWM(140);
-    right.setMinPWM(140);
+    attachInterrupt(digitalPinToInterrupt(LEFT_ENC_PIN), leftISR, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(RIGHT_ENC_PIN), rightISR, CHANGE);
 
     leftMotor.begin();
     rightMotor.begin();
@@ -45,14 +53,13 @@ void setup() {
     Serial.println("Sol ve Sag tekerlek 1 tur donduruluyor!");
     
     // Sınıf mimarisi üzerine ekleyerek çalıştığı için komut olarak hep 40 gönderiyoruz
-    leftMotor.setTarget(20); 
-    rightMotor.setTarget(20);
+    leftMotor.setTarget(40); 
+    rightMotor.setTarget(40);
 }
 
 void loop() {
-    // update() sık çağrılmalı
-    left.update();
-    right.update();
+    leftMotor.update();
+    rightMotor.update();
 
     // 1 SANİYE TAKİBİ İÇİN ZAMANLAYICI
     static unsigned long lastStopTime = millis();
@@ -64,13 +71,23 @@ void loop() {
         if (millis() - lastStopTime >= 1000) {
             
             // Motorlara bulundukları yerden 40 adım daha atmalarını söylüyoruz
-            leftMotor.setTarget(20);
-            rightMotor.setTarget(20);
+            leftMotor.setTarget(40);
+            rightMotor.setTarget(40);
             
             lastStopTime = millis(); // Kronometreyi sıfırla
             
             Serial.printf("\n--- 1 Saniye Doldu! Yeni Toplam Hedef: %ld ---\n", target);
         }
-        lastCmdMs = millis();
+    } else {
+        // Motorlar hareket halindeyken kronometreyi sürekli güncelleriz.
+        // Böylece 1 saniyelik bekleme süresi, sadece motorlar tamamen durduğunda saymaya başlar.
+        lastStopTime = millis();
+    }
+
+    // YAZDIRMA DÖNGÜSÜ
+    static unsigned long lastPrint = 0;
+    if (millis() - lastPrint > 500) {
+        Serial.printf("Sol Enkoder: %ld | Sag Enkoder: %ld | Toplam Hedef: %ld\n", leftCount, rightCount, target);
+        lastPrint = millis();
     }
 }
