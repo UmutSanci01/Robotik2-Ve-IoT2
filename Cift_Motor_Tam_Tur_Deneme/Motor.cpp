@@ -63,7 +63,7 @@ void Motor::update() {
     }
 
     // P-Kontrol (Oransal Kontrol): Hata miktarına göre hızı belirle
-    float Kp = 25.0; // Güç katsayısı (Her 1 birim hata için eklenecek PWM değeri)
+    float Kp = 20.0; // Güç katsayısı (Her 1 birim hata için eklenecek PWM değeri)
     int speed = error * Kp; 
 
     // Hesaplanan hızı donanımsal sınırlara (Maksimum 255) kırp

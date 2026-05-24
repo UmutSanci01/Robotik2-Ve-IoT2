@@ -7,7 +7,7 @@ volatile long rightCount = 0;
 volatile int rightDir = 0;
 
 const int LEFT_ENC_PIN = 23;
-const int RIGHT_ENC_PIN = 32;
+const int RIGHT_ENC_PIN = 34;
 const unsigned long DEBOUNCE_DELAY = 2000; 
 
 Motor leftMotor(21, 22, &leftCount, &leftDir);
@@ -53,8 +53,9 @@ void setup() {
     Serial.println("Sol ve Sag tekerlek 1 tur donduruluyor!");
     
     // Sınıf mimarisi üzerine ekleyerek çalıştığı için komut olarak hep 40 gönderiyoruz
-    leftMotor.setTarget(20); 
-    rightMotor.setTarget(20);
+    target += 40;
+    leftMotor.setTarget(40); 
+    rightMotor.setTarget(40);
 }
 
 void loop() {
@@ -71,9 +72,9 @@ void loop() {
         if (millis() - lastStopTime >= 1000) {
             
             // Motorlara bulundukları yerden 40 adım daha atmalarını söylüyoruz
-            target += 20
-            leftMotor.setTarget(20);
-            rightMotor.setTarget(20);
+            target += 40;
+            leftMotor.setTarget(40);
+            rightMotor.setTarget(40);
             
             lastStopTime = millis(); // Kronometreyi sıfırla
             
