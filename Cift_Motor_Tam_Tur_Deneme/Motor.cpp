@@ -78,12 +78,9 @@ void Motor::update() {
         return;
     }
 
-    // Güvenlik: eğer çok uzun süre dönüyorsa durdur
-    if (millis() - m_moveStartMs > MAX_RUN_MS) {
-        stop();
-        m_hasTarget = false;
-        return;
-    }
+    // P-Kontrol (Oransal Kontrol): Hata miktarına göre hızı belirle
+    float Kp = 25.0; // Güç katsayısı (Her 1 birim hata için eklenecek PWM değeri)
+    int speed = error * Kp; 
 
     bool forward = (err > 0);
     // Bang-Bang: hedef varsa tam güç (ama min PWM ile sınırlı)
