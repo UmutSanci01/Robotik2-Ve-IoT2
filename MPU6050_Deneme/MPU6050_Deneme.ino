@@ -29,7 +29,7 @@ void IRAM_ATTR dmpDataReady() {
 
 void setup() {
     // I2C pinlerimiz (D21 = SDA, D22 = SCL)
-    Wire.begin(21, 22);
+    Wire.begin(17, 5);
     Wire.setClock(400000); // 400kHz Yüksek Hızlı I2C
     
     Serial.begin(115200);
