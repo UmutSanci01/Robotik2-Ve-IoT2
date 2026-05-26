@@ -23,6 +23,7 @@ class InternetManager {
     
     // YENİ: Firebase üzerinden spesifik bir veriyi okumak için
     int veriOku(String tamYol);
+    float veriOkuFloat(String tamYol);
 };
 
 #endif

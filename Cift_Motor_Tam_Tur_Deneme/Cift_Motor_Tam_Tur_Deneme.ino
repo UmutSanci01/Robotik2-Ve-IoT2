@@ -11,7 +11,6 @@ String FIREBASE_URL = "https://robot-kontrol-default-rtdb.firebaseio.com/";
 
 InternetManager bulutSistemi(WIFI_SSID, WIFI_PASS, FIREBASE_URL);
 
-// --- Motor ve Enkoder Ayarları ---
 const int LEFT_ENC_PIN = 23;
 const int RIGHT_ENC_PIN = 32;
 const unsigned long DEBOUNCE_DELAY = 2000; 
@@ -24,10 +23,12 @@ volatile int rightDir = 0;
 Motor leftMotor(26, 25, &leftCount, &leftDir);
 Motor rightMotor(18, 19, &rightCount, &rightDir);
 
-// KALİBRASYON YERİNE SABİT GÜÇ (Önceki loglarınıza göre 170 çok iyiydi)
-const int SABIT_MIN_PWM = 170; 
+// --- DİNAMİK AYAR DEĞİŞKENLERİ ---
+int dinamikMinPWM = 170; 
+float Kp_Y = 1.5; 
+float Ki_Y = 0.0; 
+float Kd_Y = 0.8; 
 
-// --- MPU6050 Ayarları ---
 MPU6050 mpu;
 #define INTERRUPT_PIN 27  
 
@@ -42,6 +43,7 @@ float ypr[3];
 
 volatile bool mpuInterrupt = false;
 void IRAM_ATTR dmpDataReady() { mpuInterrupt = true; }
+
 void IRAM_ATTR leftISR() {
     static unsigned long lastMicros = 0;
     if (micros() - lastMicros > DEBOUNCE_DELAY) { leftCount += leftDir; lastMicros = micros(); }
@@ -56,20 +58,18 @@ void setup() {
     Wire.setClock(400000); 
     Serial.begin(115200);
 
-    // İnterneti Başlat
     bulutSistemi.init();
 
     pinMode(LEFT_ENC_PIN, INPUT_PULLUP);
     pinMode(RIGHT_ENC_PIN, INPUT_PULLUP);
-    attachInterrupt(digitalPinToInterrupt(LEFT_ENC_PIN), leftISR, CHANGE);
-    attachInterrupt(digitalPinToInterrupt(RIGHT_ENC_PIN), rightISR, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(LEFT_ENC_PIN), leftISR, RISING);
+    attachInterrupt(digitalPinToInterrupt(RIGHT_ENC_PIN), rightISR, RISING);
     
     leftMotor.begin();
     rightMotor.begin();
     
-    // Sabit gücü motorlara tanımla
-    leftMotor.setMinPWM(SABIT_MIN_PWM);
-    rightMotor.setMinPWM(SABIT_MIN_PWM);
+    leftMotor.setMinPWM(dinamikMinPWM);
+    rightMotor.setMinPWM(dinamikMinPWM);
 
     mpu.initialize();
     pinMode(INTERRUPT_PIN, INPUT);
@@ -92,11 +92,6 @@ void setup() {
     }
 }
 
-// PID ve ODOMETRİ
-float Kp_Y = 1.5; 
-float Ki_Y = 0.0; 
-float Kd_Y = 0.8; 
-
 float targetYaw = 0.0; 
 float integralYaw = 0.0;
 float lastErrorYaw = 0.0;
@@ -105,17 +100,19 @@ float hedefMesafeCM = 0.0;
 long hedefAdim = 0; 
 const float adimBasinaCM = 1.068; 
 
-// --- DURUM MAKİNESİ (STATE MACHINE) ---
 enum GorevDurumu {
     BEKLIYOR,
     DONUYOR,
+    DONUS_KONTROL, 
     ILERLIYOR
 };
 GorevDurumu durum = BEKLIYOR; 
+
 unsigned long sonInternetKontrol = 0;
+unsigned long beklemeZamanlayici = 0;
 
 void loop() {
-    bulutSistemi.loop(); // Wi-Fi koparsa arkadan bağlar
+    bulutSistemi.loop(); 
 
     if (!dmpReady) return;
 
@@ -136,40 +133,62 @@ void loop() {
     int correction = (Kp_Y * errorYaw) + (Ki_Y * integralYaw) + (Kd_Y * derivativeYaw);
     lastErrorYaw = errorYaw;
 
-    // --- 1. BEKLEME VE FIREBASE DİNLEME ---
+    // --- 1. BEKLEME VE FIREBASE ---
     if (durum == BEKLIYOR) {
         leftMotor.stop();
         rightMotor.stop();
 
-        // Her 2 saniyede bir buluta bak (Sistemi kilitlememek için millis kullanılır)
         if (millis() - sonInternetKontrol > 2000) {
             int yeniKomutVarMi = bulutSistemi.veriOku("robot/komut/yeni_komut");
             
             if (yeniKomutVarMi == 1) {
-                Serial.println("YENI KOMUT ALINDI! Işleniyor...");
+                Serial.println("YENI KOMUT ALINDI! Ayarlar Cekiliyor...");
                 
+                // 1. Ayarları Oku
+                float okunanKp = bulutSistemi.veriOkuFloat("robot/ayarlar/kp");
+                float okunanKd = bulutSistemi.veriOkuFloat("robot/ayarlar/kd");
+                int okunanMinPwm = bulutSistemi.veriOku("robot/ayarlar/min_pwm");
+                
+                // Bağlantı kopukluğu yoksa ayarları sisteme göm
+                if (okunanKp != -999.0) Kp_Y = okunanKp;
+                if (okunanKd != -999.0) Kd_Y = okunanKd;
+                if (okunanMinPwm != -999) {
+                    dinamikMinPWM = okunanMinPwm;
+                    leftMotor.setMinPWM(dinamikMinPWM);
+                    rightMotor.setMinPWM(dinamikMinPWM);
+                }
+
+                // 2. Görevleri Oku
                 int okunanAci = bulutSistemi.veriOku("robot/komut/aci");
                 int okunanMesafe = bulutSistemi.veriOku("robot/komut/mesafe");
                 
-                // Görevi ayarla (Buluttan gelen açı kadar dön, buluttan gelen mesafe kadar git)
                 targetYaw += okunanAci; 
-                
-                // targetYaw'ı -180 ile 180 arasına sıkıştır
                 if (targetYaw > 180.0) targetYaw -= 360.0;
                 else if (targetYaw < -180.0) targetYaw += 360.0;
                 
                 hedefMesafeCM = okunanMesafe;
                 hedefAdim = hedefMesafeCM / adimBasinaCM;
                 
-                // Firebase'e komutu aldığımızı bildirip bayrağı indiriyoruz
                 bulutSistemi.veriGonder("robot/komut", "yeni_komut", 0);
-                
-                // MPU6050 HTTP isteği yüzünden beklerken şiştiyse FIFO'yu temizle
                 mpu.resetFIFO();
                 
-                // Dönüşü başlat
-                durum = DONUYOR;
-                Serial.printf("Hedef Aci: %d derece, Hedef Mesafe: %d cm\n", okunanAci, okunanMesafe);
+                // "0 DERECE SAPITMASI" ÇÖZÜMÜ
+                // Eğer gönderilen açı 0 ise veya robot zaten hedeflediğimiz açıya 
+                // çok yakınsa (örn: hata < 4.0), titrememek için dönüşü atla.
+                float anlikHata = targetYaw - yawDegrees;
+                if (anlikHata > 180.0) anlikHata -= 360.0;
+                else if (anlikHata < -180.0) anlikHata += 360.0;
+
+                if (abs(anlikHata) <= 4.0) {
+                    leftCount = 0;
+                    rightCount = 0;
+                    durum = ILERLIYOR;
+                    Serial.println("Zaten hedeflenen yondeyiz. Titrememek icin dogrudan suruse geciliyor.");
+                } else {
+                    durum = DONUYOR;
+                }
+                
+                Serial.printf("Uygulanan PID -> Kp: %.2f | Kd: %.2f | MinPWM: %d\n", Kp_Y, Kd_Y, dinamikMinPWM);
             }
             sonInternetKontrol = millis();
         }
@@ -177,38 +196,58 @@ void loop() {
     
     // --- 2. HEDEFE DÖNÜŞ (SPOT TURN) ---
     else if (durum == DONUYOR) {
-        if (abs(errorYaw) <= 2.0) { // 2 derece hassasiyetle kilitlendi
+        if (abs(errorYaw) <= 3.0) { // Tolerans genişletildi, titremeyi önler
             leftMotor.stop();
             rightMotor.stop();
-            
-            // Dönüş bitti, mesafe için enkoderleri sıfırla
-            leftCount = 0;
-            rightCount = 0;
-            durum = ILERLIYOR;
-            Serial.println("Donus Bitti. Ileri Surus Basliyor.");
-            delay(500); // Sistemin momentumu atması için yarım saniye es
-            mpu.resetFIFO();
+            durum = DONUS_KONTROL; 
+            beklemeZamanlayici = millis();
         } else {
-            leftMotor.runContinuous(correction);
-            rightMotor.runContinuous(-correction);
+            int turnSpeed = dinamikMinPWM + 10; 
+            if(abs(errorYaw) < 15.0) turnSpeed = dinamikMinPWM; 
+            
+            if (errorYaw > 0) {
+                leftMotor.runContinuous(turnSpeed);
+                rightMotor.runContinuous(-turnSpeed);
+            } else {
+                leftMotor.runContinuous(-turnSpeed);
+                rightMotor.runContinuous(turnSpeed);
+            }
+        }
+    }
+
+    // --- 3. SAVRULMA KONTROLÜ VE BEKLEME ---
+    else if (durum == DONUS_KONTROL) {
+        leftMotor.stop();
+        rightMotor.stop();
+
+        if (millis() - beklemeZamanlayici > 600) {
+            // Toleransı biraz geniş tutuyoruz ki 1-2 derecelik fark için sonsuz titreme döngüsüne girmesin
+            if (abs(errorYaw) <= 4.5) {
+                leftCount = 0;
+                rightCount = 0;
+                durum = ILERLIYOR;
+                mpu.resetFIFO();
+            } else {
+                durum = DONUYOR;
+            }
         }
     }
     
-    // --- 3. DÜMDÜZ İLERİ GİDİŞ ---
+    // --- 4. DÜMDÜZ İLERİ (DİFERANSİYEL İZLEME) ---
     else if (durum == ILERLIYOR) {
         long ortalamaAdim = (abs(leftCount) + abs(rightCount)) / 2;
         
-        if (ortalamaAdim >= hedefAdim) {
+        if (ortalamaAdim >= hedefAdim || hedefMesafeCM == 0) {
             leftMotor.stop();
             rightMotor.stop();
             durum = BEKLIYOR;
             Serial.println("Gorev Tamamlandi! Yeni Komut Bekleniyor.");
         } else {
-            // Patinaj önleyici sınır
             if (correction > 25) correction = 25;
             if (correction < -25) correction = -25;
             
-            int baseDrivingSpeed = SABIT_MIN_PWM + 20; 
+            int baseDrivingSpeed = dinamikMinPWM + 20; 
+            
             leftMotor.runContinuous(baseDrivingSpeed + correction);
             rightMotor.runContinuous(baseDrivingSpeed - correction);
         }

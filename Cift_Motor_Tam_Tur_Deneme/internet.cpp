@@ -60,3 +60,19 @@ int InternetManager::veriOku(String tamYol) {
   http.end();
   return deger;
 }
+
+float InternetManager::veriOkuFloat(String tamYol) {
+  if (WiFi.status() != WL_CONNECTED) return -999.0;
+
+  HTTPClient http;
+  http.begin(firebaseUrl + tamYol + ".json");
+  int httpCode = http.GET();
+  float deger = -999.0;
+  
+  if (httpCode == 200) {
+    deger = http.getString().toFloat();
+  }
+  
+  http.end();
+  return deger;
+}
