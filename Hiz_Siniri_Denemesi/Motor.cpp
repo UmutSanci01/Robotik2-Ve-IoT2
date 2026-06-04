@@ -44,8 +44,8 @@ void Motor::drive(int speed) {
 void Motor::stop() {
     *_dirFlag = 0; 
     // AKTİF ELEKTROMANYETİK FREN! (Motorlar çivi gibi çakılacak)
-    ledcWrite(_pin1, 255); 
-    ledcWrite(_pin2, 255); 
+    ledcWrite(_pin1, 0); 
+    ledcWrite(_pin2, 0); 
     _moving = false;
 }
 

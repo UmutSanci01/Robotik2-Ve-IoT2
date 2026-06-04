@@ -14,6 +14,10 @@ class RobotMemory {
     void setMesafeKayma(float deger);
     float getVerimCarpan();
     void setVerimCarpan(float deger);
+    
+    // YENİ EKLENENLER: Otomatik öğrenilen Min PWM
+    int getMotorBaslamaPWM();
+    void setMotorBaslamaPWM(int deger);
 };
 
 #endif

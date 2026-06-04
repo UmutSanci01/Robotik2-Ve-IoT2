@@ -7,20 +7,18 @@
 #include "Odometry.h"
 #include "MotionController.h"
 
-// --- GİZLİ GLOBAL DONANIM NESNELERİ VE KESMELER ---
-// Bu değişkenler ve fonksiyonlar .ino dosyasını kirletmemek için burada anonim olarak yaşar.
 volatile long leftCount = 0; volatile int leftDir = 0;
 volatile long rightCount = 0; volatile int rightDir = 0;
-volatile bool mpuInterrupt = false;
 
 Motor leftMotorObj(19, 18, &leftCount, &leftDir);
 Motor rightMotorObj(25, 26, &rightCount, &rightDir);
 Odometry odometri(32, 23);
-const int SABIT_MIN_PWM = 170;
-MotionController hareket(leftMotorObj, rightMotorObj, SABIT_MIN_PWM);
+
+// Geçici 100 veriyoruz, begin() içinde hafızadan çekip ezeceğiz
+MotionController hareket(leftMotorObj, rightMotorObj, 100); 
 
 RobotMemory hafiza;
-InternetManager* bulutSistemi = nullptr; // Pointer olarak tanımladık, begin() içinde oluşturacağız
+InternetManager* bulutSistemi = nullptr; 
 
 MPU6050 mpu;
 #define INTERRUPT_PIN 27  
@@ -28,28 +26,28 @@ bool dmpReady = false;
 uint8_t mpuIntStatus, devStatus, fifoBuffer[64];
 uint16_t packetSize; Quaternion q; VectorFloat gravity; float ypr[3];
 
-void IRAM_ATTR dmpDataReady() { mpuInterrupt = true; }
+void IRAM_ATTR dmpDataReady() {} // Artık sadece flag değil, FIFO bufferı kullanacağız
 
 void IRAM_ATTR leftISR() {
     static unsigned long lastMicros = 0;
-    if (micros() - lastMicros > 2000) { leftCount += leftDir; lastMicros = micros(); }
+    if (micros() - lastMicros > 1000) { leftCount += leftDir; lastMicros = micros(); }
 }
 void IRAM_ATTR rightISR() {
     static unsigned long lastMicros = 0;
-    if (micros() - lastMicros > 2000) { rightCount += rightDir; lastMicros = micros(); }
+    if (micros() - lastMicros > 1000) { rightCount += rightDir; lastMicros = micros(); }
 }
-// ----------------------------------------------------
 
 RobotCore::RobotCore() {
     durum = BEKLIYOR;
-    Kp_Y = 1.5; Ki_Y = 0.0; Kd_Y = 0.8;
-    targetYaw = 0.0; integralYaw = 0.0; lastErrorYaw = 0.0;
+    Kp_Y = 4.0; Kd_Y = 2.0; // Reçetedeki agresif ve kararlı başlangıç değerleri
+    targetYaw = 0.0; lastErrorYaw = 0.0; lastControl = 0;
     hedefMesafeCM = 0.0; hedefAdim = 0;
-    ogrenilenKaymaPayi = 10.0; ogrenilenAdimKayma = 5.0;
-    ilkDonusYonu = 1; anaDonusMu = false;
-    sonInternetKontrol = 0; beklemeZamanlayici = 0;
-    dinamikMinPWM = SABIT_MIN_PWM;
+    sonInternetKontrol = 0; 
     yawDegrees = 0.0;
+    
+    gercekMinPWM = 100; 
+    kalibrasyonAsamasi = 0;
+    testPWM = 30; // Min PWM testi 30'dan başlayacak
 }
 
 void RobotCore::begin(const char* ssid, const char* pass, const String& firebaseUrl) {
@@ -60,9 +58,12 @@ void RobotCore::begin(const char* ssid, const char* pass, const String& firebase
     bulutSistemi->init();
     
     hafiza.begin();
-    ogrenilenKaymaPayi = hafiza.getYonKayma();
-    ogrenilenAdimKayma = hafiza.getMesafeKayma();
     hareket.setVerimCarpan(hafiza.getVerimCarpan());
+    
+    // HAFIZADAN ÖĞRENİLEN PWM'İ ÇEK VE +10 GÜVENLİK PAYI EKLE
+    int ogrenilenPWM = hafiza.getMotorBaslamaPWM();
+    gercekMinPWM = ogrenilenPWM + 10;
+    hareket.setDinamikMinPWM(gercekMinPWM);
     
     odometri.begin(leftISR, rightISR);
     hareket.begin();
@@ -74,10 +75,9 @@ void RobotCore::begin(const char* ssid, const char* pass, const String& firebase
     
     if (devStatus == 0) {
         mpu.CalibrateAccel(6); mpu.CalibrateGyro(6); mpu.setDMPEnabled(true);
-        attachInterrupt(digitalPinToInterrupt(INTERRUPT_PIN), dmpDataReady, RISING);
         dmpReady = true;
         packetSize = mpu.dmpGetFIFOPacketSize();
-        Serial.println(F("Gozler Baglandi, Sadece Hareket! Sistem Hazir."));
+        Serial.printf("Sistem Hazir. Ogr. Min PWM: %d, Kull. Min PWM: %d\n", ogrenilenPWM, gercekMinPWM);
     }
 }
 
@@ -88,6 +88,7 @@ void RobotCore::run() {
     
     if (!dmpReady) return;
 
+    // 1. MPU GÜNCELLEMESİ (Her döngüde FIFO'yu temiz tutup oku)
     if (mpu.dmpGetCurrentFIFOPacket(fifoBuffer)) {
         mpu.dmpGetQuaternion(&q, fifoBuffer);
         mpu.dmpGetGravity(&gravity, &q);
@@ -95,41 +96,25 @@ void RobotCore::run() {
         yawDegrees = ypr[0] * 180 / M_PI;
     }
 
+    // 2. 50 HZ KONTROL DÖNGÜSÜ (Tam 20ms'de bir çalışacak)
+    uint32_t now = millis();
+    if (now - lastControl < 20) return; 
+    
+    float dt = (now - lastControl) / 1000.0; // Genelde 0.02 olacak
+    lastControl = now;
+
+    // Açı hesaplaması (-180 ile +180 arası sabitleme)
     float errorYaw = targetYaw - yawDegrees;
     if (errorYaw > 180.0) errorYaw -= 360.0;
     else if (errorYaw < -180.0) errorYaw += 360.0;
-    float derivativeYaw = errorYaw - lastErrorYaw;
-
-    float absError = abs(errorYaw);
-    if (absError > 15.0) { Kp_Y = 2.5; Kd_Y = 0.5; }
-    else if (absError > 5.0) { Kp_Y = 1.2; Kd_Y = 1.5; }
-    else { Kp_Y = 0.8; Kd_Y = 2.5; }
-
-    static unsigned long sonHareketZamani = millis();
-    if (abs(derivativeYaw) > 0.5 || durum == BEKLIYOR) {
-        sonHareketZamani = millis();
-        if (dinamikMinPWM > SABIT_MIN_PWM) {
-            dinamikMinPWM = SABIT_MIN_PWM;
-            hareket.setDinamikMinPWM(dinamikMinPWM);
-        }
-    } else if (durum == DONUYOR || durum == ILERLIYOR) {
-        if (millis() - sonHareketZamani > 300) {
-            dinamikMinPWM += 2;
-            if (dinamikMinPWM > 255) dinamikMinPWM = 255;
-            hareket.setDinamikMinPWM(dinamikMinPWM);
-            sonHareketZamani = millis();
-        }
-    }
-
-    integralYaw += errorYaw;
+    
+    // Gerçek Türev (Derivative) Hesabı
+    float derivativeYaw = (errorYaw - lastErrorYaw) / dt;
     lastErrorYaw = errorYaw;
 
-    // --- DURUM YÖNETİMİ ---
     if (durum == BEKLIYOR) stateBekliyor();
-    else if (durum == DONUYOR) stateDonuyor(errorYaw);
-    else if (durum == DONUS_KONTROL) stateDonusKontrol(errorYaw);
-    else if (durum == ILERLIYOR) stateIlerliyor(errorYaw);
-    else if (durum == ILERI_KONTROL) stateIleriKontrol();
+    else if (durum == DONUYOR) stateDonuyor(errorYaw, derivativeYaw);
+    else if (durum == ILERLIYOR) stateIlerliyor(errorYaw, derivativeYaw);
     else if (durum == KALIBRASYON_MODU) stateKalibrasyon();
 }
 
@@ -140,6 +125,8 @@ void RobotCore::stateBekliyor() {
         if (kalibrasyonTetik == 1) {
             odometri.sifirla();
             durum = KALIBRASYON_MODU;
+            kalibrasyonAsamasi = 0; // Baştan başla
+            testPWM = 30; // Testleri 30'dan başlat
             bulutSistemi->veriGonder("robot/ayarlar", "kalibrasyon_modu", 0);
             mpu.resetFIFO();
         } 
@@ -157,10 +144,9 @@ void RobotCore::stateBekliyor() {
             float anlikHata = targetYaw - yawDegrees;
             if (anlikHata > 180.0) anlikHata -= 360.0;
             else if (anlikHata < -180.0) anlikHata += 360.0;
-            ilkDonusYonu = (anlikHata > 0) ? 1 : -1;
 
-            anaDonusMu = true;
-            if (abs(anlikHata) <= 4.0) {
+            // Eğer baştan hedefe bakıyorsak direkt yola çık
+            if (abs(anlikHata) <= 2.5) {
                 odometri.sifirla();
                 durum = ILERLIYOR;
             } else {
@@ -171,86 +157,105 @@ void RobotCore::stateBekliyor() {
     }
 }
 
-void RobotCore::stateDonuyor(float errorYaw) {
-    float absError = abs(errorYaw);
-    if (absError <= 4.0) {
-        hareket.dur();
-        durum = DONUS_KONTROL; 
-        beklemeZamanlayici = millis();
-    } else {
-        int turnSpeed;
-        if (absError > 40.0) turnSpeed = 230;
-        else if (absError > 15.0) turnSpeed = 190;
-        else turnSpeed = 175;
-        hareket.noktadaDon(turnSpeed, (errorYaw > 0));
+void RobotCore::stateDonuyor(float errorYaw, float derivativeYaw) {
+    // REÇETE MADDE 7: Hem hedefe gir (2.5°), hem de durmuş ol (türev < 3)
+    // if (abs(errorYaw) <= 2.5 && abs(derivativeYaw) < 3.0) {
+    //     hareket.dur(); 
+    //     odometri.sifirla();
+    //     durum = ILERLIYOR;
+    //     mpu.resetFIFO();
+    //     return;
+    // }
+    if (abs(errorYaw) <= 4.0 && abs(derivativeYaw) < 6.0) {
+        hareket.dur(); 
+        odometri.sifirla();
+        durum = ILERLIYOR;
+        mpu.resetFIFO();
+        return;
     }
+
+    // REÇETE MADDE 3: PD ile dönüş gücü (If blokları çöpe atıldı)
+    float pd = (Kp_Y * errorYaw) + (Kd_Y * derivativeYaw);
+    int turnSpeed = abs(pd);
+    
+    turnSpeed = constrain(turnSpeed, gercekMinPWM, 220);
+    hareket.noktadaDon(turnSpeed, (pd > 0)); 
 }
 
-void RobotCore::stateDonusKontrol(float errorYaw) {
-    hareket.dur();
-    if (millis() - beklemeZamanlayici > 300) {
-        if (abs(errorYaw) <= 5.0) {
-            odometri.sifirla();
-            durum = ILERLIYOR; mpu.resetFIFO();
-            Serial.printf(">>> [DÖNÜŞ BİTTİ] Hedefe Oturdu. Kalan Hata: %.1f\n", errorYaw);
-        } else {
-            ilkDonusYonu = (errorYaw > 0) ? 1 : -1; 
-            durum = DONUYOR;
-        }
-    }
-}
-
-void RobotCore::stateIlerliyor(float errorYaw) {
+void RobotCore::stateIlerliyor(float errorYaw, float derivativeYaw) {
     long ortalamaAdim = odometri.getOrtalamaAdim();
     if (hedefMesafeCM == 0) { hareket.dur(); durum = BEKLIYOR; return; }
 
     if (ortalamaAdim >= hedefAdim) {
         hareket.dur();
-        durum = ILERI_KONTROL; beklemeZamanlayici = millis();
-    } else {
-        float absError = abs(errorYaw);
-        int baseSpeed = 200; 
-        
-        if (absError > 2.0) {
-            int correction = absError * 5.0;
-            if (correction > 55) correction = 55; 
-            if (errorYaw > 0) hareket.duzGit(baseSpeed, correction);
-            else hareket.duzGit(baseSpeed, -correction);
-        } else {
-            hareket.duzGitHam(baseSpeed);
-        }
-    }
-}
-
-void RobotCore::stateIleriKontrol() {
-    hareket.dur();
-    if (millis() - beklemeZamanlayici > 300) {
-        Serial.println(">>> [GÖREV TAMAM] Hedefe Varıldı. Yeni komut bekleniyor...");
+        Serial.println(">>> Hedefe Varildi.");
         durum = BEKLIYOR; 
+    } else {
+        int baseSpeed = 180; 
+        
+        // Düz giderken de aynı PD mantığı rotayı düzeltir
+        float pd = (Kp_Y * errorYaw) + (Kd_Y * derivativeYaw);
+        int correction = constrain(pd, -40, 40); // 40'tan fazla düzeltme torku vermesin
+        
+        hareket.duzGit(baseSpeed, correction);
     }
 }
 
 void RobotCore::stateKalibrasyon() {
-    long testHedefAdim = 120;
-    long solAdim = odometri.getSolAdim();
+    static uint32_t lastTestTime = 0;
     
-    if (solAdim >= testHedefAdim) {
-        hareket.dur();
-        delay(500); 
+    // AŞAMA 0: ENKODER İLE MOTOR UYANMA SINIRI (MİN PWM) BULMA
+    if (kalibrasyonAsamasi == 0) {
+        if (millis() - lastTestTime > 100) { 
+            hareket.duzGitHam(testPWM);
+            
+            // Motor kımıldadıysa
+            if (odometri.getOrtalamaAdim() > 0) {
+                hareket.dur();
+                
+                // İlk hareket PWM'ini kaydet
+                hafiza.setMotorBaslamaPWM(testPWM);
+                
+                // Güvenlik payı ekleyip sistemi güncelle
+                gercekMinPWM = testPWM + 10; 
+                hareket.setDinamikMinPWM(gercekMinPWM);
+                
+                Serial.printf(">>> MIN PWM ÖĞRENİLDİ: %d (Kullanılacak: %d)\n", testPWM, gercekMinPWM);
+                
+                odometri.sifirla();
+                kalibrasyonAsamasi = 1; // 2. aşamaya geç
+                delay(1000); // Sistem otursun
+            } else {
+                testPWM += 1; // Yavaşça artır
+            }
+            lastTestTime = millis();
+        }
+    }
+    // AŞAMA 1: VERİM ÇARPANI ÖĞRENME
+    else if (kalibrasyonAsamasi == 1) {
+        long testHedefAdim = 120;
+        long solAdim = odometri.getSolAdim();
         
-        long finalSol = odometri.getSolAdim();
-        long finalSag = odometri.getSagAdim();
-        
-        float yeniCarpan = (float)finalSol / (float)finalSag;
-        if (yeniCarpan < 0.7) yeniCarpan = 0.7;
-        if (yeniCarpan > 1.4) yeniCarpan = 1.4;
-        
-        hareket.setVerimCarpan(yeniCarpan);
-        hafiza.setVerimCarpan(yeniCarpan);
-        
-        durum = BEKLIYOR;
-        mpu.resetFIFO();
-    } else {
-        hareket.duzGitHam(SABIT_MIN_PWM + 15);
+        if (solAdim >= testHedefAdim) {
+            hareket.dur();
+            delay(500); 
+            
+            long finalSol = odometri.getSolAdim();
+            long finalSag = odometri.getSagAdim();
+            
+            float yeniCarpan = (float)finalSol / (float)finalSag;
+            yeniCarpan = constrain(yeniCarpan, 0.7, 1.4);
+            
+            hareket.setVerimCarpan(yeniCarpan);
+            hafiza.setVerimCarpan(yeniCarpan);
+            
+            Serial.printf(">>> CARPAN ÖĞRENİLDİ: %.2f\n", yeniCarpan);
+            
+            durum = BEKLIYOR;
+            mpu.resetFIFO();
+        } else {
+            // Öğrenilen güvenli eşikle yürü
+            hareket.duzGitHam(gercekMinPWM + 20); 
+        }
     }
 }

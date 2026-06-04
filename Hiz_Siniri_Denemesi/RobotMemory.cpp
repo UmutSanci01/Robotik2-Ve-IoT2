@@ -11,3 +11,7 @@ void RobotMemory::setMesafeKayma(float deger) { prefs.putFloat("kayma_mesafe", d
 
 float RobotMemory::getVerimCarpan() { return prefs.getFloat("verim_carpan", 1.0); }
 void RobotMemory::setVerimCarpan(float deger) { prefs.putFloat("verim_carpan", deger); }
+
+// YENİ EKLENENLER
+int RobotMemory::getMotorBaslamaPWM() { return prefs.getInt("baslama_pwm", 100); } // Fabrika varsayılanı 100
+void RobotMemory::setMotorBaslamaPWM(int deger) { prefs.putInt("baslama_pwm", deger); }

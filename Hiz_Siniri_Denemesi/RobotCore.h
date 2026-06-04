@@ -4,39 +4,34 @@
 #include <Arduino.h>
 #include <Wire.h>
 
-// Robotun anlık durumlarını belirleyen durum makinesi
-enum GorevDurumu { BEKLIYOR, DONUYOR, DONUS_KONTROL, ILERLIYOR, ILERI_KONTROL, KALIBRASYON_MODU };
+enum GorevDurumu { BEKLIYOR, DONUYOR, ILERLIYOR, KALIBRASYON_MODU };
 
 class RobotCore {
 private:
     GorevDurumu durum;
     
-    // PID ve Hedef Değişkenleri
-    float Kp_Y, Ki_Y, Kd_Y;
-    float targetYaw, integralYaw, lastErrorYaw;
+    // Gerçek PD (PID) Değişkenleri
+    float Kp_Y, Kd_Y;
+    float targetYaw, lastErrorYaw;
+    
     float hedefMesafeCM;
     long hedefAdim;
-    const float adimBasinaCM = 1.068;
+    const float adimBasinaCM = 1.068; 
     
-    // Öğrenilen Değerler ve Durum Bayrakları
-    float ogrenilenKaymaPayi;
-    float ogrenilenAdimKayma;
-    int ilkDonusYonu;
-    bool anaDonusMu;
+    // --- 50 Hz KONTROL DÖNGÜSÜ ---
+    uint32_t lastControl;
     
-    // Zamanlayıcılar
+    // --- KALİBRASYON ---
+    int gercekMinPWM; 
+    int kalibrasyonAsamasi; 
+    int testPWM;
+    
     unsigned long sonInternetKontrol;
-    unsigned long beklemeZamanlayici;
-    
-    int dinamikMinPWM;
     float yawDegrees;
 
-    // Durum Makinesi Alt Fonksiyonları (Sadece içeriden çağrılır)
     void stateBekliyor();
-    void stateDonuyor(float errorYaw);
-    void stateDonusKontrol(float errorYaw);
-    void stateIlerliyor(float errorYaw);
-    void stateIleriKontrol();
+    void stateDonuyor(float errorYaw, float derivativeYaw);
+    void stateIlerliyor(float errorYaw, float derivativeYaw);
     void stateKalibrasyon();
 
 public:

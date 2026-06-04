@@ -7,7 +7,7 @@ String FIREBASE_URL = "https://robot-kontrol-default-rtdb.firebaseio.com/";
 
 RobotCore robot;
 
-void setup() {ğ
+void setup() {
     Serial.begin(115200);
 
     robot.begin(WIFI_SSID, WIFI_PASS, FIREBASE_URL);
