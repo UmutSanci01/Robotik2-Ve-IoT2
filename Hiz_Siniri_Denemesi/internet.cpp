@@ -9,6 +9,7 @@ InternetManager::InternetManager(const char* wifi_ssid, const char* wifi_pass, S
 
 void InternetManager::init() {
   WiFi.mode(WIFI_STA);
+  WiFi.setTxPower(WIFI_POWER_2dBm);
   Serial.println("Internet Modulu Baslatildi. Wi-Fi araniyor...");
   wifiBaglan();
 }
