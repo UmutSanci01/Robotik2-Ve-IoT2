@@ -27,8 +27,8 @@ void Motor::drive(int speed) {
     }
 
     // PID çok küçük bir değer üretse bile, kalibre edilen gücün altına inmesine izin verme
-    if (speed > 0 && speed < _minPWM) speed = _minPWM;
-    if (speed < 0 && speed > -_minPWM) speed = -_minPWM;
+    // if (speed > 0 && speed < _minPWM) speed = _minPWM;
+    // if (speed < 0 && speed > -_minPWM) speed = -_minPWM;
 
     if (speed > 0) {
         *_dirFlag = 1; 

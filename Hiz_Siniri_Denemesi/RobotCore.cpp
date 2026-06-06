@@ -158,15 +158,8 @@ void RobotCore::stateBekliyor() {
 }
 
 void RobotCore::stateDonuyor(float errorYaw, float derivativeYaw) {
-    // REÇETE MADDE 7: Hem hedefe gir (2.5°), hem de durmuş ol (türev < 3)
-    // if (abs(errorYaw) <= 2.5 && abs(derivativeYaw) < 3.0) {
-    //     hareket.dur(); 
-    //     odometri.sifirla();
-    //     durum = ILERLIYOR;
-    //     mpu.resetFIFO();
-    //     return;
-    // }
-    if (abs(errorYaw) <= 4.0 && abs(derivativeYaw) < 6.0) {
+    // 1. HEDEFE GİRDİK Mİ? (Toleransı 3 derece yaptık, titremeden dursun)
+    if (abs(errorYaw) <= 3.0) {
         hareket.dur(); 
         odometri.sifirla();
         durum = ILERLIYOR;
@@ -174,12 +167,23 @@ void RobotCore::stateDonuyor(float errorYaw, float derivativeYaw) {
         return;
     }
 
-    // REÇETE MADDE 3: PD ile dönüş gücü (If blokları çöpe atıldı)
-    float pd = (Kp_Y * errorYaw) + (Kd_Y * derivativeYaw);
-    int turnSpeed = abs(pd);
-    
-    turnSpeed = constrain(turnSpeed, gercekMinPWM, 220);
-    hareket.noktadaDon(turnSpeed, (pd > 0)); 
+    // 2. D-TERİMİ İPTAL! SADECE P KONTROLÜ.
+    // MPU gürültüsünün robotu tokatlamasını engelliyoruz.
+    float Kp = 6.0; // P'yi 6 yaptık, yaklaşırken gücü kendi düşürecek
+    int turnSpeed = abs(Kp * errorYaw);
+
+    // 3. SÜRTÜNME DESTEĞİ (SÜZÜLME)
+    // Motorlara 10-20 PWM verirsek sürtünmeden dolayı kımıldamaz ve sonsuza kadar bekler.
+    // Güç, motorun kalkış sınırının (gercekMinPWM) altındaysa, ona tam sınırda bir "süzülme" gücü veriyoruz.
+    if (turnSpeed < gercekMinPWM) {
+        turnSpeed = gercekMinPWM; 
+    }
+
+    // 4. MAKSİMUM HIZ LİMİTİ (Fırlayıp hedefi pas geçmemesi için 160'a kıstık)
+    turnSpeed = constrain(turnSpeed, 0, 160);
+
+    // 5. MOTORLARA YOLLA
+    hareket.noktadaDon(turnSpeed, (errorYaw > 0)); 
 }
 
 void RobotCore::stateIlerliyor(float errorYaw, float derivativeYaw) {
@@ -209,11 +213,15 @@ void RobotCore::stateKalibrasyon() {
         if (millis() - lastTestTime > 100) { 
             hareket.duzGitHam(testPWM);
             
-            // Motor kımıldadıysa
-            if (odometri.getOrtalamaAdim() > 0) {
+            long solAdim = odometri.getSolAdim();
+            long sagAdim = odometri.getSagAdim();
+
+            // YENİ MANTIK: Titreşimleri (hayalet adımları) yok saymak için 
+            // her iki motorun da GERÇEKTEN dönüp 10'ar adım atmasını bekliyoruz!
+            if (solAdim > 10 && sagAdim > 10) {
                 hareket.dur();
                 
-                // İlk hareket PWM'ini kaydet
+                // İkisini de uyandırmayı başaran o güçlü PWM'i kaydet
                 hafiza.setMotorBaslamaPWM(testPWM);
                 
                 // Güvenlik payı ekleyip sistemi güncelle
@@ -226,13 +234,16 @@ void RobotCore::stateKalibrasyon() {
                 kalibrasyonAsamasi = 1; // 2. aşamaya geç
                 delay(1000); // Sistem otursun
             } else {
-                testPWM += 1; // Yavaşça artır
+                // Eğer motorlardan biri veya ikisi hala 10 adıma ulaşamadıysa,
+                // tembel motor uyanana kadar PWM'i yavaşça artırmaya devam et!
+                testPWM += 1; 
             }
             lastTestTime = millis();
         }
     }
     // AŞAMA 1: VERİM ÇARPANI ÖĞRENME
     else if (kalibrasyonAsamasi == 1) {
+        // ... (Bu kısım aynı kalacak) ...
         long testHedefAdim = 120;
         long solAdim = odometri.getSolAdim();
         
@@ -254,7 +265,6 @@ void RobotCore::stateKalibrasyon() {
             durum = BEKLIYOR;
             mpu.resetFIFO();
         } else {
-            // Öğrenilen güvenli eşikle yürü
             hareket.duzGitHam(gercekMinPWM + 20); 
         }
     }
