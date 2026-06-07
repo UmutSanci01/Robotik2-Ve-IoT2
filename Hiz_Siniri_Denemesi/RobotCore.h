@@ -38,6 +38,8 @@ public:
     RobotCore();
     void begin(const char* ssid, const char* pass, const String& firebaseUrl);
     void run();
+
+    bool motorlarCalisiyor() const { return durum != BEKLIYOR && durum != KALIBRASYON_MODU; }
 };
 
 #endif
