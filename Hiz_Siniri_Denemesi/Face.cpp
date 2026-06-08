@@ -22,7 +22,8 @@ static bool bootSoundPlayed = false;
 // ================= TOUCH & LDR =================
 static const int touchPin = 4;
 static const int ldrPin = 34;
-static const int lightThreshold = 500;
+static const int lightSleepThreshold = 200; // Uyku sınırı (İyice karanlık olmalı)
+static const int lightWakeThreshold = 450;  // Uyanma sınırı (Net aydınlık olmalı)
 static bool wasSleeping = false;
 static bool wakingUp = false;
 static unsigned long wakeUpStart = 0;
@@ -328,16 +329,37 @@ void faceUpdate(bool motorlarCalisiyor) {
     lazyMode = false;
     scaredMode = false;
   } else {
-    if (lightValue < lightThreshold && digitalRead(touchPin) == HIGH) {
+    // 1. Ce-Eee Modu Kontrolü
+    if (lightValue < lightSleepThreshold && digitalRead(touchPin) == HIGH) {
         ceEeeMode = true;
         sleepMode = false;
     } else {
         ceEeeMode = false;
     }
 
-    if (ceEeeMode) { }
-    else if (lightValue < lightThreshold) { sleepMode = true; wasSleeping = true; wakingUp = false; }
-    else { sleepMode = false; if (wasSleeping) { wakingUp = true; wakeUpStart = millis(); lastInteraction = millis(); wasSleeping = false; currentEyeR = 1.0; currentMouthWidth = 2.0; currentMouthHeight = 2.0; } }
+    // 2. Uyku ve Uyanma Kararı (Ölü Bölge Korumalı)
+    if (ceEeeMode) { 
+        // Ce-Eee modundayken uykuya geçiş iptal
+    } 
+    else if (lightValue < lightSleepThreshold) { 
+        // Sadece çok karanlıksa uykuya dal
+        sleepMode = true; 
+        wasSleeping = true; 
+        wakingUp = false; 
+    } 
+    else if (lightValue > lightWakeThreshold) { 
+        // Sadece yeterince aydınlıksa uyan
+        sleepMode = false; 
+        if (wasSleeping) { 
+            wakingUp = true; 
+            wakeUpStart = millis(); 
+            lastInteraction = millis(); 
+            wasSleeping = false; 
+            currentEyeR = 1.0; 
+            currentMouthWidth = 2.0; 
+            currentMouthHeight = 2.0; 
+        } 
+    }
 
     if (wakingUp && (millis() - wakeUpStart > 1500)) wakingUp = false;
   }
