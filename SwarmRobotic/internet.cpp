@@ -42,7 +42,7 @@ void InternetManager::init() {
 }
 
 // ASKERLERİN KULAĞI: Havadan bir paket geldiğinde bu fonksiyon otomatik tetiklenir (Core 0'da)
-void InternetManager::onDataReceive(const esp_now_recv_info_t *recvInfo, const uint8_t *incomingData, int len) {
+void InternetManager::onDataReceive(const uint8_t *macAddr, const uint8_t *incomingData, int len) {
   if (len == sizeof(SwarmPacket)) {
     memcpy((void*)&latestPacket, incomingData, sizeof(SwarmPacket));
     newPacketAvailable = true; // Motorların dönen çekirdeğine (Core 1) haber uçur

@@ -1,5 +1,9 @@
 # ESP32 Swarm Robot Firmware
 
+LinkedIn: https://www.linkedin.com/in/umut-sancı-990820363
+
+Keywords: ESP32 swarm robot, swarm robotics, robotics project, IoT robot, autonomous robot, embedded systems, ESP-NOW, Wi-Fi robot, Firebase robotics, Arduino ESP32, mobile robot, robot coordination, multi-agent robotics, smart robot, robotics engineering
+
 This project contains the firmware for a cooperative ESP32-based swarm robot system. The main implementation is under the `SwarmRobotic/` folder and focuses on:
 
 - ESP32 control and motion management
