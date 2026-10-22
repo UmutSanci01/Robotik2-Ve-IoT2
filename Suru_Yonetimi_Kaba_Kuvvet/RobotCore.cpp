@@ -74,8 +74,9 @@ void RobotCore::begin() {
     }
 }
 
-void RobotCore::bulutBaslat(const char* ssid, const char* pass, const String& firebaseUrl, bool isBroker, int kanal) {
+void RobotCore::bulutBaslat(const char* ssid, const char* pass, const String& firebaseUrl, bool isBroker, int kanal, int robotID) {
     isBrokerDevice = isBroker;
+    myRobotID = robotID; // Kendi yaka kartını ezberledi
     bulutSistemi = new InternetManager(ssid, pass, firebaseUrl, isBroker, kanal);
     bulutSistemi->init();
 }
@@ -99,6 +100,9 @@ void RobotCore::internetDongusu() {
                     float okunanAci = bulutSistemi->veriOku("robot/komut/aci");
                     float okunanMesafe = bulutSistemi->veriOku("robot/komut/mesafe");
                     bulutSistemi->veriGonder("robot/komut", "yeni_komut", 0);
+
+                    // Her yeni komutta yoklama listesini sıfırla
+                    hazirRobotlar[1] = false; hazirRobotlar[2] = false; hazirRobotlar[3] = false;
 
                     SwarmPacket paket;
                     paket.msgType = 1;
@@ -126,12 +130,18 @@ void RobotCore::run() {
         yawDegrees = ypr[0] * 180 / M_PI;
     }
 
-    if (!isBrokerDevice && yeniPaketVar) {
-        if (sonGelenPaket.msgType == 1 && durum == BEKLIYOR) {
+if (yeniPaketVar) {
+        if (sonGelenPaket.msgType == 1 && durum == BEKLIYOR && !isBrokerDevice) {
+            hazirRobotlar[1] = false; hazirRobotlar[2] = false; hazirRobotlar[3] = false;
             randevuAci = sonGelenPaket.targetYaw;
             randevuMesafe = sonGelenPaket.targetMesafe;
             randevuZamani = millis() + 2000; 
             durum = RANDEVU_BEKLIYOR;
+        } 
+        else if (sonGelenPaket.msgType == 2) {
+            // Başka bir robot dönüşü bitirdiğini bildirdi!
+            hazirRobotlar[sonGelenPaket.senderID] = true;
+            Serial.printf(">>> Robot %d dönüşü tamamladı, cephede bekliyor...\n", sonGelenPaket.senderID);
         }
         yeniPaketVar = false; 
     }
@@ -170,6 +180,7 @@ void RobotCore::run() {
     else if (durum == DONUYOR) stateDonuyor(errorYaw);
     else if (durum == DONUS_KONTROL) stateDonusKontrol(errorYaw);
     else if (durum == ILERLIYOR) stateIlerliyor(errorYaw);
+    else if (durum == SURUYU_BEKLE) stateSuruyuBekle();
     else if (durum == ILERI_KONTROL) stateIleriKontrol();
     else if (durum == KALIBRASYON_MODU) stateKalibrasyon();
 }
@@ -196,16 +207,43 @@ void RobotCore::stateDonuyor(float errorYaw) {
 }
 
 void RobotCore::stateDonusKontrol(float errorYaw) {
-    hareket.dur(); 
+    hareket.dur(); // Elektromanyetik fren tutuluyor
+    
     if (millis() - beklemeZamanlayici > 300) {
         if (abs(errorYaw) <= 5.0) {
-            odometri.sifirla();
-            durum = ILERLIYOR; 
-            mpu.resetFIFO();
-            Serial.printf(">>> [DÖNÜŞ BİTTİ] Kalan Hata: %.1f\n", errorYaw);
+            Serial.printf(">>> [DÖNÜŞ BİTTİ] Sürü bekleniyor...\n");
+            
+            // 1. Önce kendini hazır listesine ekle
+            hazirRobotlar[myRobotID] = true;
+            
+            // 2. Havaya fişek at (Telsize bas: Ben hazırım!)
+            SwarmPacket pkt;
+            pkt.msgType = 2;
+            pkt.senderID = myRobotID;
+            bulutSistemi->espNowYayinla(pkt);
+            
+            // 3. İleri fırlama, toplanma kampında (SURUYU_BEKLE) arkadaşlarını bekle!
+            durum = SURUYU_BEKLE; 
         } else {
+            // Dönüş tam oturmadıysa toparlamak için tekrar dönüş moduna at
             durum = DONUYOR;
         }
+    }
+}
+
+void RobotCore::stateSuruyuBekle() {
+    hareket.dur(); // Elektromanyetik frenle çakılı bekle
+    
+    // Eğer 3 asker de hazır bayrağını kaldırdıysa...
+    if (hazirRobotlar[1] && hazirRobotlar[2] && hazirRobotlar[3]) {
+        Serial.println(">>> SÜRÜ TAMAMLANDI! İleri Atılım Başlıyor!");
+        
+        // Bir sonraki görev için bayrakları indir
+        hazirRobotlar[1] = false; hazirRobotlar[2] = false; hazirRobotlar[3] = false;
+        
+        odometri.sifirla();
+        mpu.resetFIFO();
+        durum = ILERLIYOR;
     }
 }
 

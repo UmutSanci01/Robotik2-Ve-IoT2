@@ -4,7 +4,7 @@
 #include <Arduino.h>
 
 // YENİ DURUMLAR: DONUS_KONTROL ve ILERI_KONTROL eklendi
-enum RobotDurumu { BEKLIYOR, DONUYOR, DONUS_KONTROL, ILERLIYOR, ILERI_KONTROL, KALIBRASYON_MODU, RANDEVU_BEKLIYOR };
+enum RobotDurumu { BEKLIYOR, DONUYOR, DONUS_KONTROL, ILERLIYOR, ILERI_KONTROL, KALIBRASYON_MODU, RANDEVU_BEKLIYOR, SURUYU_BEKLE};
 
 class RobotCore {
 private:
@@ -22,14 +22,18 @@ private:
     float posX = 0.0; 
     float posY = 0.0; 
 
+    uint8_t myRobotID;
+
     // Sürü (Randevu) Değişkenleri
     uint32_t randevuZamani;
     float randevuAci;
     float randevuMesafe;
     bool isBrokerDevice;
+    bool hazirRobotlar[4] = {false, false, false, false}; 
 
     // Kaba Kuvvet Zamanlayıcısı
     uint32_t beklemeZamanlayici;
+    
 
     void stateBekliyor();
     void stateDonuyor(float errorYaw);   
@@ -37,12 +41,14 @@ private:
     void stateIlerliyor(float errorYaw); 
     void stateIleriKontrol();               // YENİ
     void stateKalibrasyon();
+    void stateSuruyuBekle();
+
 
 public:
     RobotCore();
     
     void begin(); 
-    void bulutBaslat(const char* ssid, const char* pass, const String& firebaseUrl, bool isBroker, int kanal); 
+    void bulutBaslat(const char* ssid, const char* pass, const String& firebaseUrl, bool isBroker, int kanal, int robotID); 
     void internetDongusu(); 
     void run(); 
 

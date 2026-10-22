@@ -18,13 +18,10 @@ void InternetManager::init() {
   WiFi.setTxPower(WIFI_POWER_2dBm); 
 
   if (isBrokerDevice) {
-    Serial.println("BROKER MODU: Wi-Fi ve Firebase aranıyor...");
+    Serial.println("BROKER MODU: Wi-Fi aranıyor...");
     wifiBaglan();
   } else {
-    Serial.println("CLIENT MODU: Liderin frekansı (Kanal) aranıyor...");
-    
-    // --- YENİ EKLENEN AKILLI TARAMA SİSTEMİ ---
-    // Liderin bağlı olduğu ağın kanalını havadan buluyoruz
+    Serial.println("CLIENT MODU: Liderin frekansı aranıyor...");
     int n = WiFi.scanNetworks();
     for (int i = 0; i < n; i++) {
       if (WiFi.SSID(i) == String(ssid)) {
@@ -32,23 +29,17 @@ void InternetManager::init() {
         break;
       }
     }
-    // Bulunan ortak kanala kilitleniyoruz!
     esp_wifi_set_channel(wifiKanali, WIFI_SECOND_CHAN_NONE);
-    Serial.printf("Frekans Kilitlendi! Ortak Kanal: %d\n", wifiKanali);
   }
 
-  // ESP-NOW Başlat
   if (esp_now_init() != ESP_OK) {
-    Serial.println("ESP-NOW Başlatılamadı! Donanım Hatası.");
+    Serial.println("ESP-NOW Donanım Hatası!");
     return;
   }
 
-  if (!isBrokerDevice) {
-    esp_now_register_recv_cb(InternetManager::OnDataRecv);
-    Serial.println("Asker pusuya yattı, Liderden gelecek randevu emrini bekliyor...");
-  } else {
-    Serial.println("Lider telsiz hattı açıldı.");
-  }
+  // DÜZELTME: Artık Lider dahil HERKES havayı dinliyor!
+  esp_now_register_recv_cb(InternetManager::OnDataRecv);
+  Serial.println("Telsiz hattı açık, sürü iletişime hazır.");
 }
 
 // ASKERLERİN KULAĞI: Havadan bir paket geldiğinde bu fonksiyon otomatik tetiklenir (Core 0'da)
@@ -60,11 +51,9 @@ void InternetManager::OnDataRecv(const esp_now_recv_info_t *recvInfo, const uint
 }
 
 void InternetManager::espNowYayinla(SwarmPacket paket) {
-  if (!isBrokerDevice) return;
-
+  // DÜZELTME: Askerlerin konuşma yasağı kaldırıldı.
   uint8_t broadcastAddress[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
   
-  // Kanal değişimi ihtimaline karşı eski kaydı silip taze ekliyoruz
   if (esp_now_is_peer_exist(broadcastAddress)) {
     esp_now_del_peer(broadcastAddress); 
   }
@@ -72,14 +61,12 @@ void InternetManager::espNowYayinla(SwarmPacket paket) {
   esp_now_peer_info_t peerInfo;
   memset(&peerInfo, 0, sizeof(peerInfo));
   memcpy(peerInfo.peer_addr, broadcastAddress, 6);
-  peerInfo.channel = WiFi.channel(); // Liderin o anki güncel modem kanalı
+  // Lider modemin, askerler liderin frekansından bağırır
+  peerInfo.channel = isBrokerDevice ? WiFi.channel() : wifiKanali; 
   peerInfo.encrypt = false;
 
   esp_now_add_peer(&peerInfo);
-  
-  // Paketi havaya fırlat!
   esp_now_send(broadcastAddress, (uint8_t *) &paket, sizeof(SwarmPacket));
-  Serial.println("LIDER: Sürüye hücum emri fırlatıldı!");
 }
 
 bool InternetManager::wifiBaglan() {
