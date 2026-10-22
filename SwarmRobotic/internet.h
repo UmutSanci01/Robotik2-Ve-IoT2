@@ -31,7 +31,7 @@ class InternetManager {
 
     // --- SÜRÜ (ESP-NOW) TELEMETRİSİ ---
     void broadcastPacket(SwarmPacket packet);
-    static void onDataReceive(const esp_now_recv_info_t *recvInfo, const uint8_t *incomingData, int len);
+    static void onDataReceive(const uint8_t *macAddr, const uint8_t *incomingData, int len);
 
     // Backward-compatible aliases for the previous Turkish names.
     bool veriGonder(String yol, String anahtar, int deger) { return sendData(yol, anahtar, deger); }
